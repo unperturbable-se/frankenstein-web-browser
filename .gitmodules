@@ -1,3 +1,0 @@
-[submodule "browser/servo"]
-	path = browser/servo
-	url = https://github.com/servo/servo.git

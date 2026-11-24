@@ -12,12 +12,11 @@ The two talk over IPC. Neither knows what the other is doing.
 ## Run it
 
 ```bash
-go build -o frankenstein .
-./frankenstein
+cd browser
+cargo  run
 ```
 
-No dependencies outside the standard library.
-
+you need to have cargo and rust compiler installed in you system as well as goland command
 ---
 
 ## Structure
@@ -27,7 +26,7 @@ No dependencies outside the standard library.
 | `net.go` | `parseURL`, `dnsResolver`, `createTCPConnection`, `startTLSHandshake`, `httpGET` |
 | `crawler.go` | URL normalization, link extraction, `connOwner`, `hostPool`, `http1_1` |
 | `main.go` | Entry point |
-
+| `browser` | contains code for the browser frontend |
 ---
 
 ## Why hand-rolled HTTP?

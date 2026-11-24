@@ -3,7 +3,11 @@ package main
 import "fmt"
 
 func main() {
-	base := "https://en.wikipedia.org/wiki/Go_(programming_language)"
-	body:=http1_1(base)
-	fmt.Println(body)
+	for {
+		var url string
+		fmt.Print("url> ")
+		fmt.Scanln(&url)
+		bodies := http1_1(url)
+		fmt.Println(bodies)
+	}
 }

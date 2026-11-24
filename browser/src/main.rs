@@ -94,6 +94,11 @@ impl ApplicationHandler<WakerEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Self::Running(s) = self else { return };
+        
+        if let WindowEvent::CloseRequested = event {
+            unsafe { libc::_exit(0) }
+        }
+        
         s.servo.spin_event_loop();
 
         if let WindowEvent::CloseRequested = event {
