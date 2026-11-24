@@ -1,3 +1,4 @@
+mod glyph;
 mod ipc;
 
 use std::cell::{Cell, RefCell};
@@ -6,10 +7,6 @@ use std::rc::Rc;
 use webrender_api::units::DevicePoint;
 use winit::event::{ElementState, MouseButton as WButton, MouseScrollDelta};
 use winit::window::Window;
-
-pub mod ui {
-    pub fn draw_rectangle(_x: f32, _y: f32, _width: f32, _height: f32, _color: &[f32; 4]) {}
-}
 
 use euclid::Scale;
 use ipc::NetClient;
@@ -22,18 +19,9 @@ use url::Url;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::WindowId;
-
-struct UIElement {
-    id: u64,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    text: String,
-}
 
 struct AppState {
     window: Window,
@@ -42,102 +30,10 @@ struct AppState {
     webviews: RefCell<Vec<WebView>>,
     cursor: Cell<DevicePoint>,
     net: Rc<NetClient>,
-    current_url: RefCell<String>,
-    back_enabled: Cell<bool>,
-    forward_enabled: Cell<bool>,
     address_bar_text: RefCell<String>,
-    toolbar_visible: Cell<bool>,
-    ui_elements: RefCell<Vec<UIElement>>,
-}
-
-impl AppState {
-    fn update_nav_buttons(&self) {
-        self.back_enabled.set(false);
-        self.forward_enabled.set(false);
-        if let Some(_webview) = self.webviews.borrow().last() {}
-    }
-
-    fn create_toolbar(&self) {
-        let width = self.window.inner_size().width as f32;
-        let height = 40.0;
-        let toolbar_y = 10.0;
-        let back_width = 50.0;
-        let forward_width = 50.0;
-
-        let mut elements = self.ui_elements.borrow_mut();
-        elements.clear();
-
-        elements.push(UIElement {
-            id: 1,
-            x: 10.0,
-            y: toolbar_y,
-            width: back_width,
-            height,
-            text: "< Back".to_string(),
-        });
-        elements.push(UIElement {
-            id: 2,
-            x: back_width + 20.0,
-            y: toolbar_y,
-            width: forward_width,
-            height,
-            text: "Forward >".to_string(),
-        });
-        elements.push(UIElement {
-            id: 3,
-            x: back_width + forward_width + 30.0,
-            y: toolbar_y,
-            width: width - back_width - forward_width - 40.0,
-            height,
-            text: String::new(),
-        });
-        *self.address_bar_text.borrow_mut() = self.current_url.borrow().clone();
-    }
-
-    fn handle_click(&self, screen_x: f64, screen_y: f64) {
-        if screen_y > 50.0 {
-            return;
-        }
-        let elements = self.ui_elements.borrow();
-        for element in &*elements {
-            if screen_x >= element.x as f64
-                && screen_x <= (element.x + element.width) as f64
-                && screen_y >= element.y as f64
-                && screen_y <= (element.y + element.height) as f64
-            {
-                self.handle_ui_click(element.id);
-                return;
-            }
-        }
-    }
-
-    fn handle_ui_click(&self, id: u64) {
-        match id {
-            1 => {
-                println!("[Browser UI] Back button clicked");
-                if self.back_enabled.get() {
-                    if let Err(e) = self.dummy_navigation("back") {
-                        eprintln!("[Browser UI] Failed to navigate back: {}", e);
-                    }
-                }
-            }
-            2 => {
-                println!("[Browser UI] Forward button clicked");
-                if self.forward_enabled.get() {
-                    if let Err(e) = self.dummy_navigation("forward") {
-                        eprintln!("[Browser UI] Failed to navigate forward: {}", e);
-                    }
-                }
-            }
-            3 => println!("[Browser UI] Address bar focused"),
-            _ => {}
-        }
-    }
-
-    fn dummy_navigation(&self, direction: &str) -> Result<(), Box<dyn Error>> {
-        eprintln!("[Browser UI] Navigating {}", direction);
-        Ok(())
-    }
+    focused: Cell<bool>,
+    selected: Cell<bool>,
+    overlay: glyph::Overlay,
 }
 
 impl WebViewDelegate for AppState {
@@ -176,6 +72,7 @@ impl ApplicationHandler<WakerEvent> for App {
                 .expect("rendering context"),
         );
         let _ = rendering_context.make_current();
+        let overlay = glyph::Overlay::new(rendering_context.glow_gl_api());
 
         let net = Rc::new(
             NetClient::spawn(Box::new(waker.clone())).expect("failed to start network-stack IPC"),
@@ -187,7 +84,7 @@ impl ApplicationHandler<WakerEvent> for App {
         servo.set_delegate(Rc::new(BrowserServoDelegate(net.clone())));
         servo.setup_logging();
 
-        let current_url = std::env::args()
+        let url = std::env::args()
             .nth(1)
             .unwrap_or_else(|| "https://www.wikipedia.org".into());
 
@@ -198,22 +95,19 @@ impl ApplicationHandler<WakerEvent> for App {
             webviews: Default::default(),
             cursor: Cell::new(DevicePoint::default()),
             net,
-            current_url: RefCell::new(current_url.clone()),
-            back_enabled: Cell::new(false),
-            forward_enabled: Cell::new(false),
-            address_bar_text: RefCell::new(current_url.clone()),
-            toolbar_visible: Cell::new(true),
-            ui_elements: RefCell::new(Vec::new()),
+            address_bar_text: RefCell::new(url.clone()),
+            focused: Cell::new(false),
+            selected: Cell::new(false),
+            overlay,
         });
 
         let webview = WebViewBuilder::new(&state.servo, state.rendering_context.clone())
-            .url(Url::parse(&current_url).expect("invalid url"))
+            .url(Url::parse(&url).expect("invalid url"))
             .hidpi_scale_factor(Scale::new(state.window.scale_factor() as f32))
             .delegate(state.clone())
             .build();
 
         state.webviews.borrow_mut().push(webview);
-        state.create_toolbar();
         *self = Self::Running(state);
     }
 
@@ -224,7 +118,7 @@ impl ApplicationHandler<WakerEvent> for App {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Self::Running(s) = self else { return };
 
         if let WindowEvent::CloseRequested = event {
@@ -239,15 +133,22 @@ impl ApplicationHandler<WakerEvent> for App {
         };
 
         match event {
-            WindowEvent::RedrawRequested => {
-                webview.paint();
-                s.rendering_context.present();
-            }
-            
             WindowEvent::Resized(size) => {
                 webview.resize(size);
                 s.window.request_redraw();
-                s.create_toolbar();
+            }
+            WindowEvent::RedrawRequested => {
+                webview.paint();
+                s.rendering_context.prepare_for_rendering();
+                let size = s.window.inner_size();
+                s.overlay.draw(
+                    size.width as i32,
+                    size.height as i32,
+                    &s.address_bar_text.borrow(),
+                    s.focused.get(),
+                    s.selected.get(),
+                );
+                s.rendering_context.present();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = DevicePoint::new(position.x as f32, position.y as f32);
@@ -255,17 +156,23 @@ impl ApplicationHandler<WakerEvent> for App {
                 webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(p.into())));
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if state == ElementState::Pressed {
-                    let p = s.cursor.get();
-                    if p.y < 50.0 {
-                        s.handle_click(p.x as f64, p.y as f64);
-                        return;
+                let pressed = state == ElementState::Pressed;
+                if s.cursor.get().y < glyph::BAR_H as f32 {
+                    if pressed {
+                        s.selected.set(!s.focused.replace(true));
+                        s.window.request_redraw();
                     }
+                    return;
+                }
+                if pressed && s.focused.replace(false) {
+                    s.selected.set(false);
+                    s.window.request_redraw();
                 }
 
-                let action = match state {
-                    ElementState::Pressed => MouseButtonAction::Down,
-                    ElementState::Released => MouseButtonAction::Up,
+                let action = if pressed {
+                    MouseButtonAction::Down
+                } else {
+                    MouseButtonAction::Up
                 };
                 let button = match button {
                     WButton::Left => MouseButton::Primary,
@@ -292,15 +199,43 @@ impl ApplicationHandler<WakerEvent> for App {
                 )));
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Enter)
-                {
-                    let url = s.address_bar_text.borrow().clone();
-                    match Url::parse(&url) {
-                        Ok(_) => eprintln!("[Browser UI] Navigation not yet implemented - URL: {}", url),
-                        Err(e) => eprintln!("[Browser UI] Invalid URL: {}", e),
+                if event.state != ElementState::Pressed || !s.focused.get() {
+                    return;
+                }
+                match &event.logical_key {
+                    Key::Named(NamedKey::Enter) => {
+                        let t = s.address_bar_text.borrow().trim().to_string();
+                        if let Ok(u) =
+                            Url::parse(&t).or_else(|_| Url::parse(&format!("https://{t}")))
+                        {
+                            webview.load(u);
+                        }
+                        s.focused.set(false);
+                        s.selected.set(false);
+                    }
+                    Key::Named(NamedKey::Backspace) => {
+                        let mut t = s.address_bar_text.borrow_mut();
+                        if s.selected.replace(false) {
+                            t.clear();
+                        } else {
+                            t.pop();
+                        }
+                    }
+                    Key::Named(NamedKey::Escape) => {
+                        s.focused.set(false);
+                        s.selected.set(false);
+                    }
+                    _ => {
+                        if let Some(t) = &event.text {
+                            let mut a = s.address_bar_text.borrow_mut();
+                            if s.selected.replace(false) {
+                                a.clear();
+                            }
+                            a.extend(t.chars().filter(|c| c.is_ascii() && !c.is_control()));
+                        }
                     }
                 }
+                s.window.request_redraw();
             }
             _ => {}
         }
